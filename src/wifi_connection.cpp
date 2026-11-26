@@ -24,9 +24,10 @@ void init_wifi(const char *ssid, const char *password, WiFiServer server){
 void send_rssi_uptime(WiFiServer server, int count){
     WiFiClient client = server.accept(); // verifica se tem um cliente conectado ao servidor da esp
     
-    if(!client)
+    if(!client){
         Serial.printf("No Clients appeared %d\n", count);
         return;
+    }
 
     client.println("RSSI, Uptime");
     while(client.connected()){
