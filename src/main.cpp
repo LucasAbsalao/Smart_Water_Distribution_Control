@@ -1,33 +1,29 @@
 #include <Arduino.h>
+#include <WiFi.h>
+#include "wifi_connection.h"
+#include "experiment_led.h"
+
+
+#define led_pin 22
+#define port 3333
 
 // put function declarations here:
 int myFunction(int, int);
 
-void setup_led(int led_pin){
-    pinMode(led_pin, OUTPUT);
-}
+const char *ssid = "Pe-De-Panu";
+const char *password = "quinhasNet";
+WiFiServer server(port);
 
-void loop_led(int led_pin, bool serial_init){
-    digitalWrite(led_pin, HIGH);
-	delay(5000);
-
-    if(serial_init){
-        Serial.println("Turn off LED\n");
-    }
-    
-	digitalWrite(led_pin, LOW);
-	delay(1000);
-}
-
-#define led_pin 22
+int count = 0;
 
 void setup(){
 	Serial.begin(9600);
-	setup_led(led_pin);
+	init_wifi(ssid, password, server);
 }
 
 void loop(){
-	loop_led(led_pin, true);
+	send_rssi_uptime(server, count);
+	count++;
 }
 
 
