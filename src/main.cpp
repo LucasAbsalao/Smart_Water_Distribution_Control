@@ -6,24 +6,6 @@
 // Don't use pins 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, , 14(avoid), 15
 // Only inputs 34, 35, 36, 39
 
-#define WATER_PUMP 4 // Change to 33 if something goes wrong
-
-#define VALVE_1 16 //RX2
-#define VALVE_2 17 //TX2
-#define VALVE_3 18
-#define VALVE_4 19
-
-#define FLUX_MAIN 33
-#define FLUX_1 34
-#define FLUX_2 35
-#define FLUX_3 36
-#define FLUX_4 39
-
-#define LEVEL_1 25
-#define LEVEL_2 26
-#define LEVEL_3 27
-#define LEVEL_4 32
-
 // #define TRIGGER 18
 // #define ECHO 19
 // #define BUTTON 21
@@ -43,24 +25,6 @@ uint8_t *send_buffer;
 
 void setup(){
 	Serial.begin(115200);
-
-	pinMode(WATER_PUMP, OUTPUT);
-
-	pinMode(VALVE_1, OUTPUT);
-	pinMode(VALVE_2, OUTPUT);
-	pinMode(VALVE_3, OUTPUT);
-	pinMode(VALVE_4, OUTPUT);
-
-	pinMode(FLUX_MAIN, INPUT);
-	pinMode(FLUX_1, INPUT);
-	pinMode(FLUX_2, INPUT);
-	pinMode(FLUX_3, INPUT);
-	pinMode(FLUX_4, INPUT);
-
-	pinMode(LEVEL_1, INPUT);
-	pinMode(LEVEL_2, INPUT);
-	pinMode(LEVEL_3, INPUT);
-	pinMode(LEVEL_4, INPUT);
 
 	// pinMode(ECHO, INPUT);
 	// pinMode(TRIGGER, OUTPUT);
