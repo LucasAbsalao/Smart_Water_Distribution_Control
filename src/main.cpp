@@ -110,7 +110,7 @@ void loop(){
 
 	
 	// devices_data.flux_main = (uint32_t) duracao; // I know that this can cause an overflow, but the real sensor has just 32 bits int range. Ultrasonic is just being tested 
-	// devices_data.flux_1 = (uint32_t) button_state;
+	//devices_data.flux_1 = (uint32_t) button_state;
 	
 	devices_data.update_buffer();
 	communicate(client, send_buffer, devices_data.get_buffer_size());
