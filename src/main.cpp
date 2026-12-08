@@ -6,9 +6,9 @@
 // Don't use pins 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, , 14(avoid), 15
 // Only inputs 34, 35, 36, 39
 
-// #define TRIGGER 18
-// #define ECHO 19
-// #define BUTTON 21
+#define TRIGGER 18
+#define ECHO 19
+#define BUTTON 4
 
 
 #define port 3333
@@ -24,11 +24,13 @@ Data devices_data;
 uint8_t *send_buffer;
 
 void setup(){
-	Serial.begin(115200);
+	Serial.begin(9600);
 
-	// pinMode(ECHO, INPUT);
-	// pinMode(TRIGGER, OUTPUT);
-	// pinMode(BUTTON, INPUT);
+	pinMode(ECHO, INPUT);
+	pinMode(TRIGGER, OUTPUT);
+	pinMode(BUTTON, INPUT);
+
+	delay(2000);
 
 	init_wifi(ssid, password, server);
 
@@ -44,40 +46,17 @@ void loop(){
 	Serial.print("Count: ");
 	Serial.println(count++);
 
-	// unsigned long duracao = 0;
-	// float distancia = 0;
 
-	// digitalWrite(TRIGGER, LOW);
-	// delayMicroseconds(2);
-	// digitalWrite(TRIGGER, HIGH);
-	// delayMicroseconds(10);
-	// digitalWrite(TRIGGER, LOW);
-
-	// duracao = pulseIn(ECHO, HIGH, 200000);
-	// distancia = duracao * 0.034 / 2;
-
-	// Serial.print("Distancia: ");
-	// Serial.print(distancia);
-	// Serial.println(" cm");
-
-	// uint32_t button_state = digitalRead(BUTTON);
-
-	// Serial.printf("Botão: %lu\n", button_state);
-	// if(button_state){
-	// 	Serial.println("Botao apertado");
-	// }
-	// else {
-	// 	Serial.println("Botao solto");
-	// }
-	// Serial.println("---------------------");
-	// delay(200);
+	uint32_t button_state = digitalRead(BUTTON);
 
 	
+	delay(50);
+	
 	// devices_data.flux_main = (uint32_t) duracao; // I know that this can cause an overflow, but the real sensor has just 32 bits int range. Ultrasonic is just being tested 
-	//devices_data.flux_1 = (uint32_t) button_state;
+	devices_data.water_pump = (uint32_t) button_state;
 	
 	devices_data.update_buffer();
 	communicate(client, send_buffer, devices_data.get_buffer_size());
-	// send_rssi_uptime(server, count);
-	// count++;
+
+	count++;
 }
