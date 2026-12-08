@@ -10,6 +10,7 @@ Data::Data(): water_pump(0),
               flux_2(0),
               flux_3(0),
               flux_4(0),
+              level_main(0),
               level_1(0),
               level_2(0),
               level_3(0),
@@ -33,6 +34,7 @@ void Data::update_buffer(){
     buffer[static_cast<int>(Devices::Flux_3)] = this->flux_3;
     buffer[static_cast<int>(Devices::Flux_4)] = this->flux_4;
 
+    buffer[static_cast<int>(Devices::Level_Main)] = this->level_main;
     buffer[static_cast<int>(Devices::Level_1)] = this->level_1;
     buffer[static_cast<int>(Devices::Level_2)] = this->level_2;
     buffer[static_cast<int>(Devices::Level_3)] = this->level_3;

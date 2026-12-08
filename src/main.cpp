@@ -3,7 +3,7 @@
 #include "data.h"
 #include "secrets.h" // Used for storing WiFi's ssid and password
 
-// Don't use pins 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, , 14(avoid), 15
+// Don't use pins 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, , 14(avoid), 15, 20 (doesn't exist), 24(doesn't exist)
 // Only inputs 34, 35, 36, 39
 
 #define WATER_PUMP 4 // Change to 33 if something goes wrong
@@ -19,6 +19,7 @@
 #define FLUX_3 36
 #define FLUX_4 39
 
+#define LEVEL_MAIN 21
 #define LEVEL_1 25
 #define LEVEL_2 26
 #define LEVEL_3 27

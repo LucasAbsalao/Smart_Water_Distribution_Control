@@ -14,6 +14,7 @@ enum class Devices{
     Flux_2,
     Flux_3,
     Flux_4,
+    Level_Main,
     Level_1,
     Level_2,
     Level_3,
@@ -37,6 +38,7 @@ class Data {
         uint32_t flux_3;
         uint32_t flux_4;
 
+        uint32_t level_main;
         uint32_t level_1;
         uint32_t level_2;
         uint32_t level_3;
