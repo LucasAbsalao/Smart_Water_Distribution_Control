@@ -2,6 +2,7 @@
 #include "wifi_connection.h"
 #include "data.h"
 #include "secrets.h" // Used for storing WiFi's ssid and password
+#include "sensors.h"
 
 // Don't use pins 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, , 14(avoid), 15, 20 (doesn't exist), 24(doesn't exist)
 // Only inputs 34, 35, 36, 39
@@ -25,10 +26,6 @@
 #define LEVEL_3 27
 #define LEVEL_4 32
 
-// #define TRIGGER 18
-// #define ECHO 19
-// #define BUTTON 21
-
 
 #define port 3333
 
@@ -38,12 +35,51 @@ WiFiClient client;
 int count = 0;
 bool is_client_connected = 0;
 
-Data devices_data;
 
+// Lógica: true = LOW significa líquido | false = HIGH significa líquido
+const bool SENSOR_ATIVO_EM_NIVEL_BAIXO = false;
+const int limiteConfirmacaoNivel = 3;
+
+volatile uint32_t flowPulseCount1;
+volatile uint32_t flowPulseCount2;
+volatile uint32_t flowPulseCount3;
+volatile uint32_t flowPulseCount4;
+volatile uint32_t flowPulseCountMain;
+
+void IRAM_ATTR onFlowPulseHandler1() {
+  flowPulseCount1 = flowPulseCount1 + 1;
+}
+void IRAM_ATTR onFlowPulseHandler2() {
+  flowPulseCount2 = flowPulseCount2 + 1;
+}
+void IRAM_ATTR onFlowPulseHandler3() {
+  flowPulseCount3 = flowPulseCount3 + 1;
+}
+void IRAM_ATTR onFlowPulseHandler4() {
+  flowPulseCount4 = flowPulseCount4 + 1;
+}
+void IRAM_ATTR onFlowPulseHandlerMain() {
+  flowPulseCountMain = flowPulseCountMain + 1;
+}
+
+Flux fluxMain(FLUX_MAIN, flowPulseCountMain, onFlowPulseHandlerMain);
+Flux flux1(FLUX_1, flowPulseCount1, onFlowPulseHandler1);
+Flux flux2(FLUX_2, flowPulseCount2, onFlowPulseHandler2);
+Flux flux3(FLUX_3, flowPulseCount3, onFlowPulseHandler3);
+Flux flux4(FLUX_4, flowPulseCount4, onFlowPulseHandler4);
+
+Level levelMain(LEVEL_MAIN, SENSOR_ATIVO_EM_NIVEL_BAIXO, limiteConfirmacaoNivel);
+Level level1(LEVEL_1, SENSOR_ATIVO_EM_NIVEL_BAIXO, limiteConfirmacaoNivel);
+Level level2(LEVEL_2, SENSOR_ATIVO_EM_NIVEL_BAIXO, limiteConfirmacaoNivel);
+Level level3(LEVEL_3, SENSOR_ATIVO_EM_NIVEL_BAIXO, limiteConfirmacaoNivel);
+Level level4(LEVEL_4, SENSOR_ATIVO_EM_NIVEL_BAIXO, limiteConfirmacaoNivel);
+
+Data devices_data;
 uint8_t *send_buffer;
 
 void setup(){
 	Serial.begin(115200);
+	delay(500);
 
 	pinMode(WATER_PUMP, OUTPUT);
 
@@ -52,23 +88,19 @@ void setup(){
 	pinMode(VALVE_3, OUTPUT);
 	pinMode(VALVE_4, OUTPUT);
 
-	pinMode(FLUX_MAIN, INPUT);
-	pinMode(FLUX_1, INPUT);
-	pinMode(FLUX_2, INPUT);
-	pinMode(FLUX_3, INPUT);
-	pinMode(FLUX_4, INPUT);
+	fluxMain.setupFlowSensor();
+	flux1.setupFlowSensor();
+	flux2.setupFlowSensor();
+	flux3.setupFlowSensor();
+	flux4.setupFlowSensor();
 
-	pinMode(LEVEL_1, INPUT);
-	pinMode(LEVEL_2, INPUT);
-	pinMode(LEVEL_3, INPUT);
-	pinMode(LEVEL_4, INPUT);
-
-	// pinMode(ECHO, INPUT);
-	// pinMode(TRIGGER, OUTPUT);
-	// pinMode(BUTTON, INPUT);
+	levelMain.setupLevelSensor();
+	level1.setupLevelSensor();
+	level2.setupLevelSensor();
+	level3.setupLevelSensor();
+	level4.setupLevelSensor();
 
 	init_wifi(ssid, password, server);
-
 	send_buffer = devices_data.get_buffer_8bits();
 	
 }
@@ -81,37 +113,17 @@ void loop(){
 	Serial.print("Count: ");
 	Serial.println(count++);
 
-	// unsigned long duracao = 0;
-	// float distancia = 0;
+	devices_data.flux_main = fluxMain.loopFlowSensor();
+	devices_data.flux_1 = flux1.loopFlowSensor();
+	devices_data.flux_2 = flux2.loopFlowSensor();
+	devices_data.flux_3 = flux3.loopFlowSensor();
+	devices_data.flux_4 = flux4.loopFlowSensor();
 
-	// digitalWrite(TRIGGER, LOW);
-	// delayMicroseconds(2);
-	// digitalWrite(TRIGGER, HIGH);
-	// delayMicroseconds(10);
-	// digitalWrite(TRIGGER, LOW);
-
-	// duracao = pulseIn(ECHO, HIGH, 200000);
-	// distancia = duracao * 0.034 / 2;
-
-	// Serial.print("Distancia: ");
-	// Serial.print(distancia);
-	// Serial.println(" cm");
-
-	// uint32_t button_state = digitalRead(BUTTON);
-
-	// Serial.printf("Botão: %lu\n", button_state);
-	// if(button_state){
-	// 	Serial.println("Botao apertado");
-	// }
-	// else {
-	// 	Serial.println("Botao solto");
-	// }
-	// Serial.println("---------------------");
-	// delay(200);
-
-	
-	// devices_data.flux_main = (uint32_t) duracao; // I know that this can cause an overflow, but the real sensor has just 32 bits int range. Ultrasonic is just being tested 
-	// devices_data.flux_1 = (uint32_t) button_state;
+	devices_data.level_main = levelMain.loopLevelSensor();
+	devices_data.level_1 = level1.loopLevelSensor();
+	devices_data.level_2 = level2.loopLevelSensor();
+	devices_data.level_3 = level3.loopLevelSensor();
+	devices_data.level_4 = level4.loopLevelSensor();
 	
 	devices_data.update_buffer();
 	communicate(client, send_buffer, devices_data.get_buffer_size());

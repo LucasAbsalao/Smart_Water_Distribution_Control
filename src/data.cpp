@@ -45,7 +45,7 @@ uint32_t *Data::get_buffer(){
     return this->buffer;
 }
 
-uint8_t * Data::get_buffer_8bits(){
+uint8_t *Data::get_buffer_8bits(){
     return (uint8_t *) this->buffer;
 }
 
