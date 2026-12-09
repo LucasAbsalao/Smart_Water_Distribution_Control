@@ -30,9 +30,6 @@ void Flux::setupFlowSensor() {
 }
 
 uint32_t Flux::loopFlowSensor() {
-  if (millis() - (this->previousFlowSample).timeMs < FLOW_REPORT_INTERVAL_MS) {
-    return;
-  }
 
   const FlowSnapshot current = takeFlowSnapshot();
   const uint32_t elapsedMs = current.timeMs - (this->previousFlowSample).timeMs;

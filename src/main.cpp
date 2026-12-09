@@ -76,6 +76,9 @@ Level level4(LEVEL_4, SENSOR_ATIVO_EM_NIVEL_BAIXO, limiteConfirmacaoNivel);
 
 Data devices_data;
 uint8_t *send_buffer;
+uint32_t tempo=0;
+const uint32_t delay_loop = 200;
+
 
 void setup(){
 	Serial.begin(115200);
@@ -105,10 +108,15 @@ void setup(){
 	
 }
 
-void loop(){
-
+void loop(){	
+	if(millis() - tempo < delay_loop){
+		return;
+	}
+	
 	if(!client.connected())
 		is_client_connected = connect_client(client, server);
+
+	tempo = millis();
 
 	Serial.print("Count: ");
 	Serial.println(count++);

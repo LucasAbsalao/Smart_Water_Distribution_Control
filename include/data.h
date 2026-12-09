@@ -58,6 +58,3 @@ class Data {
         uint8_t *get_buffer_8bits();
         size_t get_buffer_size();
 };
-
-// Deprecated
-int format_send_data(int input_data[], int input_size, int output_data[], int output_size, uint8_t* &final_data);

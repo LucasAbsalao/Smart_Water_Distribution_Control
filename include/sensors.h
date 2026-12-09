@@ -1,6 +1,6 @@
+#pragma once
 #include <Arduino.h>
 
-constexpr uint32_t FLOW_REPORT_INTERVAL_MS = 1000;
 constexpr float FLOW_HZ_PER_LPM = 7.5f;
 
 typedef struct {
