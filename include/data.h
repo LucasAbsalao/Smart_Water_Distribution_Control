@@ -52,6 +52,7 @@ class Data {
         Data();
 
         void update_buffer();
+        void update_after_received(const uint32_t *received_data);
 
         // Getters
         uint32_t *get_buffer();

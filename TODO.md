@@ -15,7 +15,7 @@
 - [ ] **Set safe initial output states for pump and valves** (`src/main.cpp`)
   - Explicitly `digitalWrite` `WATER_PUMP` and `VALVE_1..4` to their OFF state in `setup()` (verify whether your relay module is active-LOW or active-HIGH).
 
-- [ ] **Replace `noInterrupts()`/`interrupts()` in `Flux::takeFlowSnapshot()`** (`src/sensors.cpp`)
+- [-] **Replace `noInterrupts()`/`interrupts()` in `Flux::takeFlowSnapshot()`** (`src/sensors.cpp`)
   - On dual-core ESP32, `noInterrupts()` only masks interrupts on the current core, and `millis()` shouldn't be called while interrupts are disabled.
   - Use a `portMUX_TYPE` critical section (`portENTER_CRITICAL` / `portEXIT_CRITICAL`), `std::atomic<uint32_t>`, or a direct 32-bit aligned read (since `loop()` only reads `flowPulseCount` and never resets it).
 

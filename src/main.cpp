@@ -9,22 +9,22 @@
 
 #define WATER_PUMP 4 // Change to 33 if something goes wrong
 
-#define VALVE_1 16 //RX2
+#define VALVE_1 19 //RX2
 #define VALVE_2 17 //TX2
 #define VALVE_3 18
-#define VALVE_4 19
+#define VALVE_4 16
 
-#define FLUX_MAIN 33
-#define FLUX_1 34
-#define FLUX_2 35
-#define FLUX_3 36
-#define FLUX_4 39
+#define FLUX_MAIN 32
+#define FLUX_1 27
+#define FLUX_2 21
+#define FLUX_3 25
+#define FLUX_4 26
 
-#define LEVEL_MAIN 21
-#define LEVEL_1 25
-#define LEVEL_2 26
-#define LEVEL_3 27
-#define LEVEL_4 32
+#define LEVEL_MAIN 33
+#define LEVEL_1 34
+#define LEVEL_2 35
+#define LEVEL_3 36
+#define LEVEL_4 39
 
 
 #define port 3333
@@ -76,8 +76,9 @@ Level level4(LEVEL_4, SENSOR_ATIVO_EM_NIVEL_BAIXO, limiteConfirmacaoNivel);
 
 Data devices_data;
 uint8_t *send_buffer;
+uint32_t receive_buffer[static_cast<int>(Devices::Count)] = {0};
 uint32_t tempo=0;
-const uint32_t delay_loop = 200;
+const uint32_t delay_loop = 50;
 
 
 void setup(){
@@ -91,50 +92,65 @@ void setup(){
 	pinMode(VALVE_3, OUTPUT);
 	pinMode(VALVE_4, OUTPUT);
 
-	fluxMain.setupFlowSensor();
-	flux1.setupFlowSensor();
-	flux2.setupFlowSensor();
-	flux3.setupFlowSensor();
-	flux4.setupFlowSensor();
+	fluxMain.setup();
+	flux1.setup();
+	flux2.setup();
+	flux3.setup();
+	flux4.setup();
 
-	levelMain.setupLevelSensor();
-	level1.setupLevelSensor();
-	level2.setupLevelSensor();
-	level3.setupLevelSensor();
-	level4.setupLevelSensor();
+	levelMain.setup();
+	level1.setup();
+	level2.setup();
+	level3.setup();
+	level4.setup();
 
 	init_wifi(ssid, password, server);
 	send_buffer = devices_data.get_buffer_8bits();
-	
+
+	while(!client.connected())
+		is_client_connected = connect_client(client, server);
+
+	//Mock
+	pinMode(WATER_PUMP, OUTPUT);
+
+	pinMode(VALVE_1, OUTPUT);
+	pinMode(VALVE_2, OUTPUT);
+	pinMode(VALVE_3, OUTPUT);
+	pinMode(VALVE_4, OUTPUT);
+
 }
 
 void loop(){	
 	if(millis() - tempo < delay_loop){
 		return;
 	}
-	
-	if(!client.connected())
-		is_client_connected = connect_client(client, server);
 
 	tempo = millis();
 
-	Serial.print("Count: ");
-	Serial.println(count++);
+	// Serial.print("Count: ");
+	// Serial.println(count++);
 
-	devices_data.flux_main = fluxMain.loopFlowSensor();
-	devices_data.flux_1 = flux1.loopFlowSensor();
-	devices_data.flux_2 = flux2.loopFlowSensor();
-	devices_data.flux_3 = flux3.loopFlowSensor();
-	devices_data.flux_4 = flux4.loopFlowSensor();
+	devices_data.flux_main = fluxMain.read();
+	devices_data.flux_1 = flux1.read();
+	devices_data.flux_2 = flux2.read();
+	devices_data.flux_3 = flux3.read();
+	devices_data.flux_4 = flux4.read();
 
-	devices_data.level_main = levelMain.loopLevelSensor();
-	devices_data.level_1 = level1.loopLevelSensor();
-	devices_data.level_2 = level2.loopLevelSensor();
-	devices_data.level_3 = level3.loopLevelSensor();
-	devices_data.level_4 = level4.loopLevelSensor();
+	devices_data.level_main = levelMain.read();
+	devices_data.level_1 = level1.read();
+	devices_data.level_2 = level2.read();
+	devices_data.level_3 = level3.read();
+	devices_data.level_4 = level4.read();
 	
 	devices_data.update_buffer();
-	communicate(client, send_buffer, devices_data.get_buffer_size());
-	// send_rssi_uptime(server, count);
-	// count++;
+	if(communicate(client, send_buffer, (uint8_t *) receive_buffer, devices_data.get_buffer_size())){
+		devices_data.update_after_received(receive_buffer);
+	}
+
+	analogWrite(WATER_PUMP, devices_data.water_pump);
+
+	digitalWrite(VALVE_1, devices_data.valve_1);
+	digitalWrite(VALVE_2, devices_data.valve_2);
+	digitalWrite(VALVE_3, devices_data.valve_3);
+	digitalWrite(VALVE_4, devices_data.valve_4);
 }

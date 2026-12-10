@@ -41,6 +41,15 @@ void Data::update_buffer(){
     buffer[static_cast<int>(Devices::Level_4)] = this->level_4;
 }
 
+void Data::update_after_received(const uint32_t *received_data){
+    this->water_pump = received_data[static_cast<int>(Devices::Water_Pump)];
+
+    this->valve_1 = received_data[static_cast<int>(Devices::Valve_1)];
+    this->valve_2 = received_data[static_cast<int>(Devices::Valve_2)];
+    this->valve_3 = received_data[static_cast<int>(Devices::Valve_3)];
+    this->valve_4 = received_data[static_cast<int>(Devices::Valve_4)];
+}
+
 uint32_t *Data::get_buffer(){
     return this->buffer;
 }

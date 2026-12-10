@@ -18,7 +18,7 @@ FlowSnapshot Flux::takeFlowSnapshot() {
   return sample;
 }
 
-void Flux::setupFlowSensor() {
+void Flux::setup() {
 
   pinMode(this->pin, INPUT);
   attachInterrupt(digitalPinToInterrupt(this->pin), this->isr, FALLING);
@@ -29,7 +29,7 @@ void Flux::setupFlowSensor() {
   this->previousFlowSample = takeFlowSnapshot();
 }
 
-uint32_t Flux::loopFlowSensor() {
+uint32_t Flux::read() {
 
   const FlowSnapshot current = takeFlowSnapshot();
   const uint32_t elapsedMs = current.timeMs - (this->previousFlowSample).timeMs;
@@ -39,9 +39,9 @@ uint32_t Flux::loopFlowSensor() {
   const float frequencyHz = pulses * 1000.0f / elapsedMs;
   const float lpm = frequencyHz / FLOW_HZ_PER_LPM;
 
-  Serial.printf("nivel=%s | pulsos=%lu | total=%lu | %.2f Hz | %.2f L/min\n",
-                digitalRead(this->pin) ? "HIGH" : "LOW",
-                pulses, current.pulses, frequencyHz, lpm);
+  // Serial.printf("nivel=%s | pulsos=%lu | total=%lu | %.2f Hz | %.2f L/min\n",
+  //               digitalRead(this->pin) ? "HIGH" : "LOW",
+  //               pulses, current.pulses, frequencyHz, lpm);
 
   return pulses;
 }
@@ -61,7 +61,7 @@ bool Level::lerLiquidoDetectado() {
   return this->ativoEmBaixoNivel ? (leitura == LOW) : (leitura == HIGH);
 }
 
-void Level::setupLevelSensor() {
+void Level::setup() {
   // NPN com pull-up externo de 10k: INPUT. Sem ele: INPUT_PULLUP.
   // Y25-V / PNP com divisor: INPUT.
   pinMode(this->pin, INPUT);
@@ -72,7 +72,7 @@ void Level::setupLevelSensor() {
   Serial.println(this->estadoLiquido ? "Status: LIQUIDO DETECTADO" : "Status: SEM LIQUIDO");
 }
 
-uint32_t Level::loopLevelSensor() {
+uint32_t Level::read() {
   bool leitura = lerLiquidoDetectado();
   if (leitura == this->estadoCandidato) {
     if (this->contagemIgual < this->limiteConfirmacaoLeitura) this->contagemIgual++;

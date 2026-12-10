@@ -17,8 +17,8 @@ class Flux{
     
     Flux(const int flux_pin, volatile uint32_t &flowPulseCountVariable, void (*func)());
     FlowSnapshot takeFlowSnapshot();
-    void setupFlowSensor();
-    uint32_t loopFlowSensor();
+    void setup();
+    uint32_t read();
 };
 
 class Level{
@@ -32,6 +32,6 @@ class Level{
 
     Level(const int pin, const bool ativoEmBaixoNivel, const uint8_t limiteConfirmacao);
     bool lerLiquidoDetectado();
-    void setupLevelSensor();
-    uint32_t loopLevelSensor();
+    void setup();
+    uint32_t read();
 };

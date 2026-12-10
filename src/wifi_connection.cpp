@@ -53,11 +53,19 @@ bool connect_client(WiFiClient &client, WiFiServer &server){
 
 }
 
-void communicate(WiFiClient &client, uint8_t *data, size_t data_size){
+bool communicate(WiFiClient &client, uint8_t *data, uint8_t *receive_data, size_t data_size){
+    bool received = false;
     if(client.connected()){
-        size_t sent_bytes = send_payload(client, data, data_size);
+        send_payload(client, data, data_size);
+        
+        while(client.available() >= static_cast<int>(data_size)){
+            size_t bytes_read = client.readBytes(receive_data, data_size);
+            if(bytes_read == data_size){
+                received = true;
+            }
+        }
     }
-
+    return received;
 }
 
 size_t send_payload(WiFiClient &client, uint8_t *data, size_t data_size){
