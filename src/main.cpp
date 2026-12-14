@@ -10,22 +10,21 @@
 #define WATER_PUMP 4 // Change to 33 if something goes wrong
 
 #define VALVE_1 19 //RX2
-#define VALVE_2 17 //TX2
-#define VALVE_3 18
+#define VALVE_2 18 //TX2
+#define VALVE_3 17
 #define VALVE_4 16
 
 #define FLUX_MAIN 32
-#define FLUX_1 27
-#define FLUX_2 21
-#define FLUX_3 25
-#define FLUX_4 26
+#define FLUX_1 26
+#define FLUX_2 25
+#define FLUX_3 21
+#define FLUX_4 27
 
 #define LEVEL_MAIN 33
-#define LEVEL_1 34
-#define LEVEL_2 35
-#define LEVEL_3 36
-#define LEVEL_4 39
-
+#define LEVEL_1 36
+#define LEVEL_2 39
+#define LEVEL_3 34
+#define LEVEL_4 35
 
 #define port 3333
 
@@ -78,7 +77,7 @@ Data devices_data;
 uint8_t *send_buffer;
 uint32_t receive_buffer[static_cast<int>(Devices::Count)] = {0};
 uint32_t tempo=0;
-const uint32_t delay_loop = 50;
+const uint32_t delay_loop = 1000;
 
 
 void setup(){

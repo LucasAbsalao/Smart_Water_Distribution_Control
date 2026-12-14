@@ -1,5 +1,11 @@
+import csv
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import product
 import json
+import os
+from pathlib import Path
+import random
 import socket
 import struct
 import threading
@@ -9,6 +15,12 @@ ESP_HOST = "10.37.158.16"
 ESP_PORT = 3333
 WEB_HOST = "127.0.0.1"
 WEB_PORT = 8000
+CSV_DIR = Path("logs")
+STANDARD_TEST_DIR = CSV_DIR / "teste_padrao"
+RANDOM_TEST_DIR = CSV_DIR / "teste_randomico"
+
+PUMP_LEVELS = (0, 150, 200, 255)
+SAMPLES_PER_TEST = 150
 
 DEVICE_NAMES = [
     "water_pump",
@@ -41,10 +53,57 @@ PACKET_FMT = f"<{NUM_DEVICES}I"
 PACKET_SIZE = struct.calcsize(PACKET_FMT)
 
 
+def is_valid_combination(pump: int, v1: int, v2: int, v3: int, v4: int) -> bool:
+    if pump > 0 and (v1 == 0 and v2 == 0 and v3 == 0 and v4 == 0):
+        return False
+    return True
+
+
+def combo_key(combo: tuple[int, int, int, int, int]) -> str:
+    pump, v1, v2, v3, v4 = combo
+    return f"p{pump}_v{v1}{v2}{v3}{v4}"
+
+
+def generate_standard_combinations() -> list[tuple[int, int, int, int, int]]:
+    active_pump_combos: list[tuple[int, int, int, int, int]] = []
+    zero_pump_combos: list[tuple[int, int, int, int, int]] = []
+    for v1, v2, v3, v4 in product((0, 1), repeat=4):
+        for pump in PUMP_LEVELS:
+            if not is_valid_combination(pump, v1, v2, v3, v4):
+                continue
+            if pump == 0:
+                zero_pump_combos.append((pump, v1, v2, v3, v4))
+            else:
+                active_pump_combos.append((pump, v1, v2, v3, v4))
+    return active_pump_combos + zero_pump_combos
+
+
+def load_completed_standard_keys() -> set[str]:
+    manifest = STANDARD_TEST_DIR / "completed.json"
+    if not manifest.exists():
+        return set()
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return {str(k) for k in data}
+    except (OSError, json.JSONDecodeError):
+        pass
+    return set()
+
+
+def save_completed_standard_keys(keys: set[str]) -> None:
+    STANDARD_TEST_DIR.mkdir(parents=True, exist_ok=True)
+    manifest = STANDARD_TEST_DIR / "completed.json"
+    tmp = STANDARD_TEST_DIR / "completed.json.tmp"
+    tmp.write_text(json.dumps(sorted(keys), indent=2), encoding="utf-8")
+    os.replace(tmp, manifest)
+
+
 class ESPBridge:
-    def __init__(self, host: str, port: int) -> None:
+    def __init__(self, host: str, port: int, csv_dir: Path) -> None:
         self.host = host
         self.port = port
+        self.csv_dir = csv_dir
         self._lock = threading.Lock()
         self._sock: socket.socket | None = None
         self._stop = threading.Event()
@@ -52,12 +111,267 @@ class ESPBridge:
         self.telemetry = {name: 0 for name in DEVICE_NAMES}
         self.command = [0] * NUM_DEVICES
 
+        # Manual CSV recording
+        self.recording = False
+        self.csv_path: Path | None = None
+        self.sample_count = 0
+        self._start_mono = 0.0
+        self._csv_file = None
+        self._csv_writer = None
+
+        # Automated test runner state
+        self.test_active = False
+        self.test_mode = ""  # "standard" | "random" | ""
+        self.test_status = "Nenhum teste em execução"
+        self.test_queue: list[tuple[int, int, int, int, int]] = []
+        self.test_total = 0
+        self.test_completed_count = 0
+        self.test_current_combo: tuple[int, int, int, int, int] | None = None
+        self.test_current_sample = 0
+        self._test_cmd_sent = False
+        self._test_dir: Path | None = None
+        self._test_part_path: Path | None = None
+        self._test_final_path: Path | None = None
+        self._test_csv_file = None
+        self._test_csv_writer = None
+        self._test_combo_start_mono = 0.0
+        self._test_random_index = 0
+        self._standard_completed_keys = load_completed_standard_keys()
+
     def start(self) -> None:
         thread = threading.Thread(target=self._run, daemon=True)
         thread.start()
 
+    def start_recording(self) -> str:
+        with self._lock:
+            if self.recording and self.csv_path is not None:
+                return str(self.csv_path)
+
+            self.csv_dir.mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            self.csv_path = self.csv_dir / f"telemetry_{timestamp}.csv"
+            self._csv_file = self.csv_path.open("w", newline="", encoding="utf-8")
+            self._csv_writer = csv.writer(self._csv_file)
+            self._csv_writer.writerow(["seq", "timestamp", "elapsed_s", *DEVICE_NAMES])
+            self._csv_file.flush()
+            self.sample_count = 0
+            self._start_mono = time.monotonic()
+            self.recording = True
+            return str(self.csv_path)
+
+    def stop_recording(self) -> None:
+        with self._lock:
+            self.recording = False
+            if self._csv_file is not None:
+                try:
+                    self._csv_file.flush()
+                    self._csv_file.close()
+                except OSError:
+                    pass
+                self._csv_file = None
+                self._csv_writer = None
+
+    def _discard_partial_test_file_locked(self) -> None:
+        if self._test_csv_file is not None:
+            try:
+                self._test_csv_file.close()
+            except OSError:
+                pass
+            self._test_csv_file = None
+            self._test_csv_writer = None
+        if self._test_part_path is not None:
+            try:
+                if self._test_part_path.exists():
+                    self._test_part_path.unlink()
+            except OSError:
+                pass
+        self._test_part_path = None
+        self._test_final_path = None
+        self.test_current_sample = 0
+        self._test_cmd_sent = False
+
+    def _open_combo_part_locked(self, combo: tuple[int, int, int, int, int]) -> None:
+        assert self._test_dir is not None
+        self._test_dir.mkdir(parents=True, exist_ok=True)
+        key = combo_key(combo)
+        if self.test_mode == "standard":
+            filename = f"{key}.csv"
+        else:
+            filename = f"test_{self._test_random_index:03d}_{key}.csv"
+
+        self._test_final_path = self._test_dir / filename
+        self._test_part_path = self._test_dir / f"{filename}.part"
+        self._test_csv_file = self._test_part_path.open("w", newline="", encoding="utf-8")
+        self._test_csv_writer = csv.writer(self._test_csv_file)
+        self._test_csv_writer.writerow(["seq", "timestamp", "elapsed_s", *DEVICE_NAMES])
+        self._test_csv_file.flush()
+        self.test_current_sample = 0
+        self._test_combo_start_mono = time.monotonic()
+
+    def _send_actuators_locked(self, combo: tuple[int, int, int, int, int]) -> bool:
+        pump, v1, v2, v3, v4 = combo
+        self.command[ACTUATORS["water_pump"]] = pump
+        self.command[ACTUATORS["valve_1"]] = v1
+        self.command[ACTUATORS["valve_2"]] = v2
+        self.command[ACTUATORS["valve_3"]] = v3
+        self.command[ACTUATORS["valve_4"]] = v4
+        sock = self._sock
+        if sock is None:
+            return False
+        payload = struct.pack(PACKET_FMT, *self.command)
+        try:
+            sock.sendall(payload)
+            return True
+        except OSError:
+            return False
+
+    def start_standard_test(self) -> tuple[bool, str]:
+        with self._lock:
+            if self.test_active:
+                return False, "Já existe um teste em execução."
+
+            all_combos = generate_standard_combinations()
+            self._standard_completed_keys = load_completed_standard_keys()
+            pending = [c for c in all_combos if combo_key(c) not in self._standard_completed_keys]
+
+            self.test_total = len(all_combos)
+            self.test_completed_count = len(all_combos) - len(pending)
+
+            if not pending:
+                self.test_status = f"Teste Padrão já concluído ({self.test_total}/{self.test_total})."
+                return True, self.test_status
+
+            self.test_mode = "standard"
+            self._test_dir = STANDARD_TEST_DIR
+            self.test_queue = pending
+            self.test_current_combo = self.test_queue.pop(0)
+            self.test_current_sample = 0
+            self._test_cmd_sent = False
+            self.test_active = True
+            self.test_status = (
+                f"Teste Padrão iniciado ({self.test_completed_count}/{self.test_total} já concluídos)."
+            )
+
+            if self.connected and self.test_current_combo is not None:
+                self._open_combo_part_locked(self.test_current_combo)
+                self._test_cmd_sent = self._send_actuators_locked(self.test_current_combo)
+
+            return True, self.test_status
+
+    def start_random_test(self, count: int) -> tuple[bool, str]:
+        if count < 1:
+            return False, "Informe pelo menos 1 teste randômico."
+
+        with self._lock:
+            if self.test_active:
+                return False, "Já existe um teste em execução."
+
+            valid_combos = generate_standard_combinations()
+            if count <= len(valid_combos):
+                selected = random.sample(valid_combos, count)
+            else:
+                selected = [random.choice(valid_combos) for _ in range(count)]
+
+            run_ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            self.test_mode = "random"
+            self._test_dir = RANDOM_TEST_DIR / f"run_{run_ts}"
+            self.test_queue = selected
+            self.test_total = count
+            self.test_completed_count = 0
+            self._test_random_index = 1
+            self.test_current_combo = self.test_queue.pop(0)
+            self.test_current_sample = 0
+            self._test_cmd_sent = False
+            self.test_active = True
+            self.test_status = f"Teste Randômico iniciado (0/{count})."
+
+            if self.connected and self.test_current_combo is not None:
+                self._open_combo_part_locked(self.test_current_combo)
+                self._test_cmd_sent = self._send_actuators_locked(self.test_current_combo)
+
+            return True, self.test_status
+
+    def stop_test(self) -> tuple[bool, str]:
+        with self._lock:
+            if not self.test_active:
+                return True, "Nenhum teste em execução."
+
+            self._discard_partial_test_file_locked()
+            self.test_active = False
+            self.test_queue.clear()
+            self.test_current_combo = None
+            self._send_actuators_locked((0, 0, 0, 0, 0))
+            self.test_status = (
+                f"Teste interrompido ({self.test_completed_count}/{self.test_total} salvos)."
+            )
+            return True, self.test_status
+
+    def _handle_test_sample_locked(
+        self, values: tuple[int, ...], ts: str, now_mono: float
+    ) -> None:
+        if not self.test_active or self.test_current_combo is None:
+            return
+
+        if not self._test_cmd_sent:
+            self._discard_partial_test_file_locked()
+            self._open_combo_part_locked(self.test_current_combo)
+            self._test_cmd_sent = self._send_actuators_locked(self.test_current_combo)
+            return
+
+        if self._test_csv_writer is None or self._test_csv_file is None:
+            return
+
+        self.test_current_sample += 1
+        elapsed = round(now_mono - self._test_combo_start_mono, 3)
+        self._test_csv_writer.writerow([self.test_current_sample, ts, elapsed, *values])
+        self._test_csv_file.flush()
+
+        if self.test_current_sample >= SAMPLES_PER_TEST:
+            # Finalize current combination atomically
+            try:
+                self._test_csv_file.flush()
+                self._test_csv_file.close()
+            except OSError:
+                pass
+            self._test_csv_file = None
+            self._test_csv_writer = None
+
+            if self._test_part_path is not None and self._test_final_path is not None:
+                os.replace(self._test_part_path, self._test_final_path)
+
+            if self.test_mode == "standard":
+                self._standard_completed_keys.add(combo_key(self.test_current_combo))
+                save_completed_standard_keys(self._standard_completed_keys)
+
+            self.test_completed_count += 1
+            self._test_part_path = None
+            self._test_final_path = None
+            self.test_current_sample = 0
+            self._test_cmd_sent = False
+
+            if self.test_queue:
+                if self.test_mode == "random":
+                    self._test_random_index += 1
+                self.test_current_combo = self.test_queue.pop(0)
+                self._open_combo_part_locked(self.test_current_combo)
+                self._test_cmd_sent = self._send_actuators_locked(self.test_current_combo)
+                label = "Teste Padrão" if self.test_mode == "standard" else "Teste Randômico"
+                self.test_status = (
+                    f"{label} em andamento ({self.test_completed_count}/{self.test_total})."
+                )
+            else:
+                label = "Teste Padrão" if self.test_mode == "standard" else "Teste Randômico"
+                self.test_active = False
+                self.test_current_combo = None
+                self._send_actuators_locked((0, 0, 0, 0, 0))
+                self.test_status = (
+                    f"{label} concluído ({self.test_completed_count}/{self.test_total})!"
+                )
+
     def stop(self) -> None:
         self._stop.set()
+        self.stop_test()
+        self.stop_recording()
         with self._lock:
             if self._sock is not None:
                 try:
@@ -91,9 +405,17 @@ class ESPBridge:
                     if raw is None:
                         break
                     values = struct.unpack(PACKET_FMT, raw)
+                    ts = datetime.now().isoformat(timespec="milliseconds")
+                    now_mono = time.monotonic()
                     with self._lock:
                         for name, val in zip(DEVICE_NAMES, values):
                             self.telemetry[name] = val
+                        if self.recording and self._csv_writer is not None and self._csv_file is not None:
+                            self.sample_count += 1
+                            elapsed = round(now_mono - self._start_mono, 3)
+                            self._csv_writer.writerow([self.sample_count, ts, elapsed, *values])
+                            self._csv_file.flush()
+                        self._handle_test_sample_locked(values, ts, now_mono)
             except OSError:
                 pass
             finally:
@@ -101,6 +423,9 @@ class ESPBridge:
                     self.connected = False
                     if self._sock is sock:
                         self._sock = None
+                    if self.test_active:
+                        self._discard_partial_test_file_locked()
+                        self.test_status = "ESP32 desconectada — aguardando reconexão para retomar combinação atual..."
                 try:
                     sock.close()
                 except OSError:
@@ -121,6 +446,8 @@ class ESPBridge:
 
         idx = ACTUATORS[device]
         with self._lock:
+            if self.test_active:
+                return False, "Pare o teste automático antes de enviar comandos manuais."
             self.command[idx] = value
             sock = self._sock
             payload = struct.pack(PACKET_FMT, *self.command)
@@ -136,10 +463,36 @@ class ESPBridge:
 
     def get_snapshot(self) -> dict:
         with self._lock:
+            combo = self.test_current_combo
             return {
                 "connected": self.connected,
                 "telemetry": dict(self.telemetry),
                 "command": {name: self.command[idx] for name, idx in ACTUATORS.items()},
+                "recording": self.recording,
+                "csv_file": str(self.csv_path) if self.csv_path is not None else "",
+                "sample_count": self.sample_count,
+                "test": {
+                    "active": self.test_active,
+                    "mode": self.test_mode,
+                    "status": self.test_status,
+                    "completed": self.test_completed_count,
+                    "total": self.test_total,
+                    "standard_saved": len(self._standard_completed_keys),
+                    "standard_total": len(generate_standard_combinations()),
+                    "current_sample": self.test_current_sample,
+                    "samples_per_test": SAMPLES_PER_TEST,
+                    "current_combo": (
+                        {
+                            "water_pump": combo[0],
+                            "valve_1": combo[1],
+                            "valve_2": combo[2],
+                            "valve_3": combo[3],
+                            "valve_4": combo[4],
+                        }
+                        if combo is not None
+                        else None
+                    ),
+                },
             }
 
 
@@ -163,14 +516,20 @@ HTML_PAGE = """<!DOCTYPE html>
   .item { background: #0f172a; border-radius: 8px; padding: 12px; text-align: center; }
   .label { font-size: .85rem; color: #94a3b8; margin-bottom: 6px; }
   .value { font-size: 1.4rem; font-weight: 700; }
-  .pump-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   input[type="range"] { flex: 1; min-width: 180px; }
+  input[type="number"] { width: 90px; padding: 9px 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: .95rem; }
   button { border: none; border-radius: 8px; padding: 10px 14px; font-weight: 600; cursor: pointer; font-size: .95rem; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
   .btn-on { background: #16a34a; color: #fff; }
   .btn-off { background: #334155; color: #e2e8f0; }
+  .btn-primary { background: #2563eb; color: #fff; }
   .btn-stop { background: #dc2626; color: #fff; }
   .lvl-ok { color: #38bdf8; }
   .lvl-empty { color: #64748b; }
+  .progress-wrap { width: 100%; height: 10px; background: #0f172a; border-radius: 999px; overflow: hidden; margin-top: 10px; }
+  .progress-bar { height: 100%; background: #2563eb; width: 0%; transition: width .2s; }
+  .muted { font-size: .9rem; color: #94a3b8; }
 </style>
 </head>
 <body>
@@ -180,11 +539,32 @@ HTML_PAGE = """<!DOCTYPE html>
   </header>
 
   <section class="card">
+    <h2>Bateria de Testes (150 amostras por combinação)</h2>
+    <div class="row" style="margin-bottom: 12px;">
+      <button id="btnStd" class="btn-primary" onclick="startStandardTest()">Teste Padrao</button>
+      <input id="randomCount" type="number" min="1" value="10" title="Número de testes randômicos">
+      <button id="btnRnd" class="btn-primary" onclick="startRandomTest()">Teste Randomico</button>
+      <button id="btnStopTest" class="btn-stop" onclick="stopTest()" disabled>Parar teste</button>
+    </div>
+    <div id="testStatus" class="muted">Nenhum teste em execução</div>
+    <div id="testDetail" class="muted" style="margin-top: 4px;"></div>
+    <div class="progress-wrap"><div id="testBar" class="progress-bar"></div></div>
+  </section>
+
+  <section class="card">
+    <h2>Gravação CSV Manual</h2>
+    <div class="row">
+      <button id="recBtn" class="btn-on" onclick="toggleRecording()">Iniciar gravação</button>
+      <span id="recInfo" class="muted">Gravação parada</span>
+    </div>
+  </section>
+
+  <section class="card">
     <h2>Bomba (PWM 0–255)</h2>
-    <div class="pump-row">
+    <div class="row">
       <input id="pumpSlider" type="range" min="0" max="255" value="0">
       <strong id="pumpVal" style="min-width: 48px; text-align: right;">0</strong>
-      <button class="btn-stop" onclick="setPump(0)">Desligar</button>
+      <button id="pumpStopBtn" class="btn-stop" onclick="setPump(0)">Desligar</button>
     </div>
   </section>
 
@@ -211,9 +591,52 @@ HTML_PAGE = """<!DOCTYPE html>
   const commandState = { water_pump: 0, valve_1: 0, valve_2: 0, valve_3: 0, valve_4: 0 };
   const pumpSlider = document.getElementById("pumpSlider");
   const pumpVal = document.getElementById("pumpVal");
+  const pumpStopBtn = document.getElementById("pumpStopBtn");
+  const recBtn = document.getElementById("recBtn");
+  const recInfo = document.getElementById("recInfo");
+  const btnStd = document.getElementById("btnStd");
+  const btnRnd = document.getElementById("btnRnd");
+  const btnStopTest = document.getElementById("btnStopTest");
+  const randomCountInput = document.getElementById("randomCount");
+  const testStatusEl = document.getElementById("testStatus");
+  const testDetailEl = document.getElementById("testDetail");
+  const testBarEl = document.getElementById("testBar");
+
   let draggingPump = false;
+  let isRecording = false;
+  let isTestActive = false;
+
+  async function toggleRecording() {
+    await fetch("/api/recording", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recording: !isRecording })
+    });
+    refresh();
+  }
+
+  async function startStandardTest() {
+    await fetch("/api/test/standard", { method: "POST" });
+    refresh();
+  }
+
+  async function startRandomTest() {
+    const count = parseInt(randomCountInput.value, 10) || 1;
+    await fetch("/api/test/random", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ count })
+    });
+    refresh();
+  }
+
+  async function stopTest() {
+    await fetch("/api/test/stop", { method: "POST" });
+    refresh();
+  }
 
   async function sendCmd(device, value) {
+    if (isTestActive) return;
     commandState[device] = value;
     await fetch("/api/command", {
       method: "POST",
@@ -224,6 +647,7 @@ HTML_PAGE = """<!DOCTYPE html>
   }
 
   function setPump(val) {
+    if (isTestActive) return;
     val = Number(val);
     pumpSlider.value = val;
     pumpVal.textContent = val;
@@ -240,11 +664,13 @@ HTML_PAGE = """<!DOCTYPE html>
   });
 
   function renderControls() {
+    pumpSlider.disabled = isTestActive;
+    pumpStopBtn.disabled = isTestActive;
     document.getElementById("valves").innerHTML = VALVE_KEYS.map(k => {
       const on = commandState[k] === 1;
       return `<div class="item">
         <div class="label">${k}</div>
-        <button class="${on ? "btn-on" : "btn-off"}" onclick="sendCmd('${k}', ${on ? 0 : 1})">
+        <button class="${on ? "btn-on" : "btn-off"}" ${isTestActive ? "disabled" : ""} onclick="sendCmd('${k}', ${on ? 0 : 1})">
           ${on ? "ABERTA (1)" : "FECHADA (0)"}
         </button>
       </div>`;
@@ -259,6 +685,40 @@ HTML_PAGE = """<!DOCTYPE html>
       const statusEl = document.getElementById("status");
       statusEl.textContent = data.connected ? "ESP32 Conectada" : "ESP32 Desconectada";
       statusEl.className = "badge " + (data.connected ? "online" : "offline");
+
+      // Test state
+      const t = data.test;
+      isTestActive = Boolean(t.active);
+      btnStd.disabled = isTestActive;
+      btnRnd.disabled = isTestActive;
+      randomCountInput.disabled = isTestActive;
+      btnStopTest.disabled = !isTestActive;
+      testStatusEl.textContent = `${t.status} | Teste Padrão salvo: ${t.standard_saved}/${t.standard_total}`;
+
+      if (t.active && t.current_combo) {
+        const c = t.current_combo;
+        testDetailEl.textContent =
+          `Combinação atual: Bomba=${c.water_pump}, Válvulas=[${c.valve_1}, ${c.valve_2}, ${c.valve_3}, ${c.valve_4}] | Amostra ${t.current_sample}/${t.samples_per_test}`;
+        const pct = t.total > 0
+          ? ((t.completed + t.current_sample / t.samples_per_test) / t.total) * 100
+          : 0;
+        testBarEl.style.width = `${Math.min(100, pct).toFixed(1)}%`;
+      } else {
+        testDetailEl.textContent = "";
+        testBarEl.style.width = t.total > 0 && t.completed === t.total ? "100%" : "0%";
+      }
+
+      // Manual recording
+      isRecording = Boolean(data.recording);
+      recBtn.textContent = isRecording ? "Parar gravação" : "Iniciar gravação";
+      recBtn.className = isRecording ? "btn-stop" : "btn-on";
+      if (isRecording) {
+        recInfo.textContent = `Gravando em ${data.csv_file} (${data.sample_count} amostras)`;
+      } else if (data.csv_file) {
+        recInfo.textContent = `Parado — último arquivo: ${data.csv_file} (${data.sample_count} amostras)`;
+      } else {
+        recInfo.textContent = "Gravação parada";
+      }
 
       for (const k of Object.keys(data.command)) {
         commandState[k] = data.command[k];
@@ -319,13 +779,52 @@ def make_handler(bridge: ESPBridge):
                 self.send_error(404)
 
         def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+
+            if self.path == "/api/test/standard":
+                ok, msg = bridge.start_standard_test()
+                self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+                return
+
+            if self.path == "/api/test/random":
+                try:
+                    body = json.loads(raw_body)
+                    count = int(body["count"])
+                except (ValueError, KeyError, TypeError):
+                    self._send_json(400, {"ok": False, "error": "Quantidade inválida."})
+                    return
+                ok, msg = bridge.start_random_test(count)
+                self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+                return
+
+            if self.path == "/api/test/stop":
+                ok, msg = bridge.stop_test()
+                self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
+                return
+
+            if self.path == "/api/recording":
+                try:
+                    body = json.loads(raw_body)
+                    should_record = bool(body["recording"])
+                except (ValueError, KeyError, TypeError):
+                    self._send_json(400, {"ok": False, "error": "Payload inválido."})
+                    return
+
+                if should_record:
+                    path = bridge.start_recording()
+                    self._send_json(200, {"ok": True, "recording": True, "csv_file": path})
+                else:
+                    bridge.stop_recording()
+                    self._send_json(200, {"ok": True, "recording": False})
+                return
+
             if self.path != "/api/command":
                 self.send_error(404)
                 return
 
-            length = int(self.headers.get("Content-Length", "0"))
             try:
-                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                body = json.loads(raw_body)
                 device = str(body["device"])
                 value = int(body["value"])
             except (ValueError, KeyError, TypeError):
@@ -339,7 +838,7 @@ def make_handler(bridge: ESPBridge):
 
 
 def main() -> None:
-    bridge = ESPBridge(ESP_HOST, ESP_PORT)
+    bridge = ESPBridge(ESP_HOST, ESP_PORT, CSV_DIR)
     bridge.start()
 
     server = ThreadingHTTPServer((WEB_HOST, WEB_PORT), make_handler(bridge))
