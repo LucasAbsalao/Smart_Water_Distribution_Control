@@ -23,6 +23,19 @@ void init_wifi(const char *ssid, const char *password, WiFiServer &server){
     server.begin();
 }
 
+void init_wifi_ap(const char *ssid, const char *password, WiFiServer &server){
+    Serial.println("Iniciando Ponto de Acesso...");
+    WiFi.mode(WIFI_AP);
+
+    WiFi.softAP(ssid, password);
+
+    IPAddress IP = WiFi.softAPIP();
+    Serial.println("AP IP address: ");
+    Serial.println(IP);
+    
+    server.begin();
+}
+
 void send_rssi_uptime(WiFiServer &server, int count){
     WiFiClient client = server.accept(); // verifica se tem um cliente conectado ao servidor da esp
     
@@ -50,7 +63,20 @@ bool connect_client(WiFiClient &client, WiFiServer &server){
     Serial.println("A client connected! IP: " + client.remoteIP().toString());
 
     return true;
+}
 
+bool connect_client_ap(WiFiClient &client, WiFiServer &server){
+    client = server.accept();
+
+    if(!client){
+        Serial.printf("No Clients appeared in ");
+        Serial.println(WiFi.softAPIP());
+        return false;
+    }
+
+    Serial.println("A client connected! IP: " + client.remoteIP().toString());
+
+    return true;
 }
 
 bool communicate(WiFiClient &client, uint8_t *data, uint8_t *receive_data, size_t data_size){

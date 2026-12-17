@@ -77,8 +77,9 @@ Data devices_data;
 uint8_t *send_buffer;
 uint32_t receive_buffer[static_cast<int>(Devices::Count)] = {0};
 uint32_t tempo=0;
-const uint32_t delay_loop = 1000;
+const uint32_t delay_loop = 500;
 
+const bool access_point = true;
 
 void setup(){
 	Serial.begin(115200);
@@ -103,12 +104,24 @@ void setup(){
 	level3.setup();
 	level4.setup();
 
-	init_wifi(ssid, password, server);
+	if (access_point){
+		init_wifi_ap(ssid_ap, password_ap, server);
+	}
+	else{
+		init_wifi(ssid, password, server);
+	}
+
 	send_buffer = devices_data.get_buffer_8bits();
 
-	while(!client.connected())
-		is_client_connected = connect_client(client, server);
-
+	while(!client.connected()){
+		delay(500);
+		if(access_point){
+			is_client_connected = connect_client_ap(client, server);
+		}
+		else{
+			is_client_connected = connect_client(client, server);
+		}
+	}
 	//Mock
 	pinMode(WATER_PUMP, OUTPUT);
 
